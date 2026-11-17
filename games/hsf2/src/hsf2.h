@@ -38,7 +38,10 @@ constexpr uint32_t kShowTask = 0xFF02A2, kTitleTask = 0xFF02C2, kGameTask = 0xFF
 // step is its second word, the match's its third, and its fought step comes after the call.)
 constexpr uint32_t kMode = 0xFF8000, kMatchStep = 0xFF8004, kRoundStep = 0xFF8008, kRoundStep2 = 0xFF800C;
 enum : uint16_t { kModeChoosing = 2, kModeMatch = 4, kModeLost = 8 };
-enum : uint16_t { kMatchIntroduction = 0x06, kMatchRound = 0x08, kMatchRoundEnd = 0x0A, kMatchNextRound = 0x0C };
+// kMatchStep (kMode in kModeMatch): a round ends at 0A, then 0C for the next round, but 0E once the match is decided
+// (the winner's pose, held until the match leaves; traced in both a one- and a two-player game: a non-final round goes
+// 0A->0C->06, the clinching one 0A->0E).
+enum : uint16_t { kMatchIntroduction = 0x06, kMatchRound = 0x08, kMatchRoundEnd = 0x0A, kMatchNextRound = 0x0C, kMatchEnd = 0x0E };
 constexpr uint16_t kRoundFought = 0x02; // (kRoundStep in kMatchRound)
 
 inline bool InGame() {
@@ -177,6 +180,7 @@ constexpr uint8_t kAkuma = 16;
 constexpr uint32_t kColourChoice = 0x32C;
 constexpr uint32_t kChosen = 0x8C; // byte: 1 once the player has chosen a character (00C364)
 constexpr uint32_t kOpponent = 0x344;  // word: the other player's record (Super Turbo's +39E)
+constexpr uint32_t kRoundsWon = 0x349; // byte: rounds the player has won this match (00D678)
 
 // The records of what the players throw: eight of 0xC0 bytes from FF9554 (cleared at 0038AC), +00 1 for one in use,
 // the thrower's record a word at +26

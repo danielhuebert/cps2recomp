@@ -9,14 +9,20 @@
 // The values (hsf2.h): each player's health (kHealth, +0x2A in the record, 0x90 full, at or below nothing a knockout),
 // sent as 0..1; the round clock (kRoundClock, a BCD byte of seconds, and kClockFrames the frames left of the second);
 // and whether a round is being fought now (Fought()). A ready-made colour per player (yellow full, red empty, as the
-// game's health bar fades) is sent too, so a light works without any mapping in the receiver.
+// game's health bar fades) is sent too, so a light works without any mapping in the receiver. Then each player's
+// character (kCharacter, as a number and as its name, so the receiver can show who is fighting without a table of its
+// own), the round's result, each player's rounds won, the player ahead in energy right now (a live reading that moves
+// with the health), the match's winner and whether the match is over (kRoundResult, kRoundsWon, kMatchEnd), and the
+// credits left in the cabinet
+// (kCredits). The character bytes hold the last fight's choice between matches, so the receiver gates them on the
+// /hsf2/active or /hsf2/fight flag.
 //
 // Where it goes: 127.0.0.1:9000 (TouchDesigner's default), or the address in the environment variable HSF2_OSC, as
 // "ip:port" (an IP, not a host name). Nothing is sent when the feature is off; the socket is opened on the first frame
 // it is on.
 //
 // OSC on the wire (no library): a bundle is "#bundle", a time tag (1, "immediately"), then each message with its byte
-// length before it. A message is its address string, then its type tag string (",f", ",fff", ",i"), then the
+// length before it. A message is its address string, then its type tag string (",f", ",fff", ",i", ",s"), then the
 // arguments, big-endian; strings are null-terminated and padded with nulls to a multiple of four bytes.
 #include "hsf2.h"
 
@@ -166,6 +172,14 @@ namespace {
     void AddInt(std::vector<uint8_t> &bundle, const char *address, int32_t v) {
         Add(bundle, Message(address, 0, nullptr, true, v));
     }
+    // A string message (OSC type ",s"): the string null-terminated and padded to a multiple of four, as PutString does
+    void AddString(std::vector<uint8_t> &bundle, const char *address, const char *str) {
+        std::vector<uint8_t> m;
+        PutString(m, address);
+        PutString(m, ",s");
+        PutString(m, str);
+        Add(bundle, m);
+    }
 
     // --- reading the game ---
 
@@ -196,6 +210,43 @@ namespace {
     bool AnyFight() {
         return Ram8(Player(0) + kFighting) == 2 && Ram8(Player(1) + kFighting) == 2;
     }
+
+    // Who a player is now (kCharacter, 0..15, or 16 Akuma), and its name for the receiver to show without a table of
+    // its own. The byte holds the last fight's choice between matches, so the receiver gates on /hsf2/active or /fight.
+    int CharacterOf(int player) {
+        return Ram8(Player(player) + kCharacter);
+    }
+    const char *CharacterName(int id) {
+        if (id >= 0 && id < kCharacters) {
+            return kCharacterNames[id];
+        }
+        return id == kAkuma ? "Akuma" : "";
+    }
+    // The round being fought now: 0 while fought (or none), 1 player 1 has won it, 2 player 2, 3 a draw (kRoundResult's FF)
+    int RoundResult() {
+        const uint8_t r = Ram8(kRoundResult);
+        return r == 0xFF ? 3 : r;
+    }
+    // The match is decided: the winner's pose after the clinching round (kMatchEnd, in a match), or the one player's
+    // loss (kModeLost, continue and game over). Gated on a coined game (the attract demonstration's task reads these
+    // words differently).
+    bool MatchOver() {
+        if (!InGame()) {
+            return false;
+        }
+        const uint16_t mode = Ram16(kMode);
+        return mode == kModeLost || (mode == kModeMatch && Ram16(kMatchStep) == kMatchEnd);
+    }
+    // The match's winner: 0 until the match is over, then the player who won it (the one ahead in rounds won, kRoundsWon;
+    // the clinching round makes it so). Unlike /hsf2/match/leader this does not move while the match is being played.
+    int MatchWinner() {
+        if (!MatchOver()) {
+            return 0;
+        }
+        const int w1 = Ram8(Player(0) + kRoundsWon);
+        const int w2 = Ram8(Player(1) + kRoundsWon);
+        return w1 > w2 ? 1 : w2 > w1 ? 2 : 0;
+    }
 } // namespace
 
 void OscFrame(Machine &) {
@@ -224,15 +275,29 @@ void OscFrame(Machine &) {
     AddInt(bundle, "/hsf2/active", Fought() ? 1 : 0);
     AddInt(bundle, "/hsf2/fight", AnyFight() ? 1 : 0);
 
+    const int c1 = CharacterOf(0), c2 = CharacterOf(1);
+    AddInt(bundle, "/hsf2/p1/char", c1);
+    AddInt(bundle, "/hsf2/p2/char", c2);
+    AddString(bundle, "/hsf2/p1/name", CharacterName(c1));
+    AddString(bundle, "/hsf2/p2/name", CharacterName(c2));
+    AddInt(bundle, "/hsf2/round", RoundResult());
+    AddInt(bundle, "/hsf2/p1/rounds", Ram8(Player(0) + kRoundsWon));
+    AddInt(bundle, "/hsf2/p2/rounds", Ram8(Player(1) + kRoundsWon));
+    const int leader = h1 > h2 ? 1 : h2 > h1 ? 2 : 0; // who is ahead in energy right now (live, switches with the health)
+    AddInt(bundle, "/hsf2/match/leader", leader);
+    AddInt(bundle, "/hsf2/match/winner", MatchWinner());
+    AddInt(bundle, "/hsf2/match/over", MatchOver() ? 1 : 0);
+    AddInt(bundle, "/hsf2/credits", Ram8(kCredits));
+
     Send(bundle);
 }
 
 void RegisterOsc() {
     TheGame().features.push_back(
         {"osc_output", "Display", "OSC output",
-         "Sends the players' health and the round clock out as OSC over UDP each frame, for TouchDesigner, DMX "
-         "lighting and the like. The address is 127.0.0.1:9000, or set HSF2_OSC to \"ip:port\". It changes nothing of "
-         "the game.",
+         "Sends the players' health, the round clock, who the players are, the round and match result and the credits "
+         "out as OSC over UDP each frame, for TouchDesigner, DMX lighting and the like. The address is 127.0.0.1:9000, "
+         "or set HSF2_OSC to \"ip:port\". It changes nothing of the game.",
          0});
 }
 

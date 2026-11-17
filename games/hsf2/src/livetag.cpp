@@ -47,7 +47,7 @@ namespace {
     constexpr uint8_t kKnockDown = 0x0E;       //   a sweep's: thrown up and lying
     constexpr uint8_t kLyingStep = 0x06;
     constexpr uint32_t kOpponentCharacter = 0x34A; // byte: the other player's character, kept by each (003CCE)
-    constexpr uint32_t kRoundsWon = 0x349;         // byte: rounds the player has won (00D678)
+    // kRoundsWon (+0x349) lives in hsf2.h now, with the other player offsets
     // What a swap clears of the player's record: all of it from +0E to +2FF, as a round's start clears it (0039E8, at
     // every round; the bytes from +300 are the player's for the whole match), but for what only the round's start puts
     // in (005276 on, as Super Turbo's 004F94), which is the player's as it stands:
