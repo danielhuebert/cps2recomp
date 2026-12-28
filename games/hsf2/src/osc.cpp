@@ -250,7 +250,7 @@ namespace {
 } // namespace
 
 void OscFrame(Machine &) {
-    if (!FeatureOn("osc_output")) {
+    if (!FeatureOn("osc_output") || RunningAhead()) { // (run-ahead's frames are guesses, taken back: not sent)
         return;
     }
     OpenSocket();
